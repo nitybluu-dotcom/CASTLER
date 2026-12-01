@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>CASTLER Online</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+body{margin:0;padding:16px 10px 32px;background:#101827;color:#f4f7fb;font-family:Arial,sans-serif;text-align:center}
+h1{margin:4px 0;color:#79c8ff;letter-spacing:2px}
+.sub{color:#aab8ca;margin:0 0 14px}
+.panel{max-width:760px;margin:12px auto;padding:14px;background:#192638;border:1px solid #30435b;border-radius:14px}
+.controls{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap}
+button,select,input{font:inherit;border:1px solid #49627f;border-radius:9px;padding:10px 12px;background:#23364d;color:#fff}
+button{cursor:pointer;font-weight:bold}
+button.primary{background:#1675b9;border-color:#2499e8}
+button:disabled{opacity:.4;cursor:not-allowed}
+input{width:140px;text-transform:uppercase}
+select{max-width:100%}
+#status{font-weight:bold;min-height:24px;margin:8px}
+#clockbar{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin:10px auto}
+.clock{min-width:125px;padding:10px 18px;border-radius:10px;background:#26364b;border:2px solid #536b88;font-size:24px;font-weight:bold;font-variant-numeric:tabular-nums}
+.clock.active{border-color:#7dd3fc;background:#164568}
+.clock small{display:block;font-size:11px;color:#c4d7e8;letter-spacing:1px}
+#board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));width:min(98vw,680px);margin:14px auto;border:4px solid #26364a;border-radius:5px;overflow:hidden;box-shadow:0 8px 28px #0005}
+.square{aspect-ratio:1;min-width:0;display:flex;align-items:center;justify-content:center;position:relative;border:0;border-radius:0;padding:0;font-family:"Segoe UI Symbol","DejaVu Sans",serif;font-size:clamp(25px,9vw,60px);line-height:1}
+.light{background:#f0d9b5;color:#171717}.dark{background:#b58863;color:#171717}
+.square.selected{box-shadow:inset 0 0 0 5px #facc15}
+.square.target:after{content:"";position:absolute;width:25%;height:25%;border-radius:50%;background:#16653499}
+.square.capture:after{content:"";position:absolute;inset:4px;border:5px solid #16653488;border-radius:50%}
+.coord{position:absolute;font:10px Arial;left:3px;top:2px;opacity:.75}
+#moves{max-height:130px;overflow:auto;text-align:left;white-space:pre-wrap;color:#c6d5e5;font-size:13px}
+.note{color:#aebed0;font-size:12px;line-height:1.5}
+.hidden{display:none!important}
+#promotion button{font-size:24px;min-width:54px}
+@media(max-width:420px){body{padding:10px 5px}.panel{padding:10px}.clock{font-size:20px;min-width:110px}}
+</style>
+</head>
+<body>
+<h1>CASTLER</h1>
+<p class="sub">Online Multiplayer Chess</p>
+
+<section class="panel">
+  <div class="controls">
+    <button class="primary" id="onlineMode">Online multiplayer</button>
+    <button id="botMode">Play a bot</button>
+    <button id="localMode">Two players here</button>
+  </div>
+  <div id="setupOnline" style="margin-top:12px">
+    <div class="controls">
+      <button class="primary" id="createRoom">Create room</button>
+      <input id="roomInput" maxlength="6" placeholder="ROOM CODE" aria-label="Room code">
+      <button id="joinRoom">Join room</button>
+    </div>
+  </div>
+  <div id="setupBot" class="hidden" style="margin-top:12px">
+    <div class="controls">
+      <select id="botSelect" aria-label="Choose bot"></select>
+      <select id="botColor" aria-label="Choose your color">
+        <option value="w">Play White</option><option value="b">Play Black</option>
+      </select>
+      <button class="primary" id="startBot">Start bot game</button>
+    </div>
+  </div>
+  <div id="setupLocal" class="hidden" style="margin-top:12px">
+    <button class="primary" id="startLocal">Start two-player game</button>
+  </div>
+  <div class="controls" style="margin-top:12px">
+    <label for="timeControl">Clock:</label>
+    <select id="timeControl">
+      <option value="60">1 minute</option>
+      <option value="180">3 minutes</option>
+      <option value="300" selected>5 minutes</option>
+      <option value="600">10 minutes</option>
+      <option value="900">15 minutes</option>
+      <option value="1800">30 minutes</option>
+    </select>
+    <button id="flipBoard">Flip board</button>
+    <button id="leaveRoom">Leave / reset</button>
+  </div>
+  <p class="note">Standard chess rules: castling, en passant, promotion, check and checkmate.</p>
+</section>
+
+<div id="status">Choose a game mode to begin.</div>
+<div id="clockbar">
+  <div class="clock" id="blackClock"><small>BLACK</small><span>05:00</span></div>
+  <div class="clock active" id="whiteClock"><small>WHITE</small><span>05:00</span></div>
+</div>
+<div id="board" aria-label="Chess board"></div>
+
+<section class="panel">
+  <div id="roomInfo">Not connected to a room.</div>
+  <div id="promotion" class="controls hidden">
+    <span>Promote to:</span>
+    <button data-promo="q">♕</button><button data-promo="r">♖</button>
+    <button data-promo="b">♗</button><button data-promo="n">♘</button>
+  </div>
+  <h3 style="margin:8px 0">Moves</h3>
+  <div id="moves">No moves yet.</div>
+</section>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getDatabase, ref, get, set, update, runTransaction, onValue } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import { Chess } from "https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBM6GN4y2gTzwNFlMGKTyvjya7MoxUtF8o",
+  authDomain: "castler-ac33c.firebaseapp.com",
+  databaseURL: "https://castler-ac33c-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "castler-ac33c",
+  storageBucket: "castler-ac33c.firebasestorage.app",
+  messagingSenderId: "33997990388",
+  appId: "1:33997990388:web:13281e201123b96185f1a1",
+  measurementId: "G-24CZFHZB5W"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const auth = getAuth(app);
+let user = null;
+let mode = "none", roomCode = "", roomRef = null, unsubscribe = null;
+let game = new Chess(), selected = null, legalTargets = [], flipped = false;
+let bot = null, humanColor = "w", botBusy = false, promotionMove = null;
+let clock = {w:300000,b:300000}, lastTick = Date.now(), clockRunning = false, clockInterval = null;
+let roomData = null, gameOverByFlag = false;
+const $ = id => document.getElementById(id);
+const bots = [
+["Vadh",150],["Chilly",180],["Vanra",195],["Xing",200],["Botr",210],
+["Blupzchess",230],["Ty Ty",300],["Mittens",305],["Jinxzy",345],["Kitten",395],
+["Vannsak",400],["Elone",450],["Locked in blupz",465],["Bloxy",485],["PabloSCD",500],
+["OP vadh",550],["Witty nerfed",600],["Xing + Vannsak",650],["Shirou",235],["Stockfish",700],
+["Shirou + Bloxy",755],["Lil Fish",795],["Witty alien",1738],["ChatGPT",1000],
+["Magnus Carlsen",2595],["Hikaru",2580],["Chiltzy",800],["Giltz",532],
+["Levy Rozman",1985],["Mr beast (giveaway gambit)",1],["Bobby Fischer",2598],
+["Stock fish",1000],["Bluetooth",1500],["Trisambov",2389],["emlopov",1783]
+];
+for (const [name,elo] of bots) {
+  const op = document.createElement("option");
+  op.value = name; op.textContent = `${name} — ${elo} Elo`;
+  $("botSelect").appendChild(op);
+}
+const pieceGlyph = {w:{k:"♔",q:"♕",r:"♖",b:"♗",n:"♘",p:"♙"},b:{k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟︎"}};
+function say(s){$("status").textContent=s}
+function showMode(m){
+  mode=m;
+  $("setupOnline").classList.toggle("hidden",m!=="online");
+  $("setupBot").classList.toggle("hidden",m!=="bot");
+  $("setupLocal").classList.toggle("hidden",m!=="local");
+}
+function fmt(ms){
+  ms=Math.max(0,ms); const sec=Math.ceil(ms/1000);
+  return `${String(Math.floor(sec/60)).padStart(2,"0")}:${String(sec%60).padStart(2,"0")}`;
+}
+function paintClock(){
+  $("whiteClock").querySelector("span").textContent=fmt(clock.w);
+  $("blackClock").querySelector("span").textContent=fmt(clock.b);
+  const turn=game.turn();
+  $("whiteClock").classList.toggle("active",clockRunning&&turn==="w");
+  $("blackClock").classList.toggle("active",clockRunning&&turn==="b");
+}
+function stopClock(){clockRunning=false;if(clockInterval){clearInterval(clockInterval);clockInterval=null}paintClock()}
+function startClock(){
+  if(clockRunning||game.isGameOver()||gameOverByFlag)return;
+  clockRunning=true;lastTick=Date.now();
+  if(clockInterval)clearInterval(clockInterval);
+  clockInterval=setInterval(tick,200);paintClock();
+}
+function tick(){
+  if(!clockRunning)return;
+  const now=Date.now(),elapsed=now-lastTick;lastTick=now;
+  const side=game.turn();clock[side]=Math.max(0,clock[side]-elapsed);
+  paintClock();
+  if(clock[side]<=0){
+    stopClock();gameOverByFlag=true;
+    say((side==="w"?"White":"Black")+" ran out of time. "+(hasMatingMaterial(side==="w"?"b":"w")?(side==="w"?"Black":"White")+" wins.":"Draw — opponent has no mating material."));
+    if(mode==="online")publishFlagResult();
+  }
+}
+function hasMatingMaterial(color){
+  const pieces=game.board().flat().filter(p=>p&&p.color===color&&p.type!=="k");
+  return pieces.length>0 && !(pieces.length===1&&pieces[0].type==="b" /* conservative */);
+}
+function resetClock(seconds=Number($("timeControl").value)){
+  stopClock();clock={w:seconds*1000,b:seconds*1000};gameOverByFlag=false;paintClock();
+}
+function render(){
+  const board=$("board");board.innerHTML="";
+  const files=flipped?"hgfedcba":"abcdefgh";
+  const ranks=flipped?[1,2,3,4,5,6,7,8]:[8,7,6,5,4,3,2,1];
+  for(const rank of ranks)for(const file of files){
+    const sq=file+rank, piece=game.get(sq), btn=document.createElement("button");
+    const light=((file.charCodeAt(0)-97)+(rank-1))%2===1;
+    btn.className="square "+(light?"light":"dark");
+    if(selected===sq)btn.classList.add("selected");
+    if(legalTargets.includes(sq))btn.classList.add(piece?"capture":"target");
+    btn.dataset.square=sq;
+    if(piece)btn.textContent=pieceGlyph[piece.color][piece.type];
+    if(file==="a"){const c=document.createElement("span");c.className="coord";c.textContent=rank;btn.appendChild(c)}
+    btn.addEventListener("click",()=>onSquare(sq));
+    board.appendChild(btn);
+  }
+  $("moves").textContent=game.history().length?game.history().map((m,i)=>(i%2===0?`${Math.floor(i/2)+1}. `:"")+m).join("  "):"No moves yet.";
+  paintClock();
+  if(game.isCheckmate()){stopClock();say("Checkmate — "+(game.turn()==="w"?"Black":"White")+" wins.");}
+  else if(game.isStalemate()){stopClock();say("Draw — stalemate.");}
+  else if(game.isDraw()){stopClock();say("Draw.");}
+  else if(!gameOverByFlag)say((game.turn()==="w"?"White":"Black")+" to move"+(game.isCheck()?" — Check!":""));
+}
+function allowedHumanTurn(){
+  if(game.isGameOver()||gameOverByFlag)return false;
+  if(mode==="bot"&&game.turn()!==humanColor)return false;
+  if(mode==="online"&&roomData){
+    const myColor=roomData.players?.white===user?.uid?"w":roomData.players?.black===user?.uid?"b":null;
+    return myColor===game.turn();
+  }
+  return true;
+}
+function onSquare(sq){
+  if(!allowedHumanTurn()||promotionMove)return;
+  const piece=game.get(sq);
+  if(selected&&legalTargets.includes(sq)){
+    const move={from:selected,to:sq,promotion:"q"};
+    const candidates=game.moves({verbose:true}).filter(m=>m.from===selected&&m.to===sq);
+    if(candidates.some(m=>m.flags.includes("p"))){
+      promotionMove={from:selected,to:sq};$("promotion").classList.remove("hidden");return;
+    }
+    makeMove(move);return;
+  }
+  if(piece&&piece.color===game.turn()){
+    selected=sq;legalTargets=game.moves({square:sq,verbose:true}).map(m=>m.to);
+  }else{selected=null;legalTargets=[]}
+  render();
+}
+$("promotion").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+  if(!promotionMove)return;
+  const m={...promotionMove,promotion:b.dataset.promo};promotionMove=null;
+  $("promotion").classList.add("hidden");makeMove(m);
+}));
+function makeMove(m){
+  try{
+    const result=game.move(m);if(!result)return;
+    selected=null;legalTargets=[];startClock();
+    if(mode==="online")sendOnlineMove();
+    else if(mode==="bot"&&game.turn()!==humanColor)setTimeout(botMove,350);
+    render();
+  }catch(e){say("That move is not legal.");}
+}
+function newGame(){
+  game=new Chess();selected=null;legalTargets=[];promotionMove=null;
+  $("promotion").classList.add("hidden");resetClock();render();
+}
+function botMove(){
+  if(mode!=="bot"||game.isGameOver()||gameOverByFlag||game.turn()===humanColor||botBusy)return;
+  botBusy=true;
+  const moves=game.moves({verbose:true});
+  if(!moves.length){botBusy=false;render();return}
+  let chosen=null;
+  if(bot==="Blupzchess"&&game.turn()==="w"){
+    const line=[["e2","e4"],["f1","c4"],["d1","f3"]];
+    const whiteMoves=game.history({verbose:true}).filter(m=>m.color==="w").length;
+    if(whiteMoves<line.length){
+      const [from,to]=line[whiteMoves];chosen=moves.find(m=>m.from===from&&m.to===to)||null;
+    }
+  }
+  if(!chosen)chosen=chooseBotMove(moves,bot);
+  game.move({from:chosen.from,to:chosen.to,promotion:chosen.promotion||"q"});
+  botBusy=false;render();
+}
+function chooseBotMove(moves,name){
+  const rating=bots.find(b=>b[0]===name)?.[1]||300;
+  const botSide=game.turn();
+  const noise=Math.max(0.5,4.2-rating/850);
+  const scored=moves.map(m=>{
+    const test=new Chess(game.fen());test.move({from:m.from,to:m.to,promotion:m.promotion||"q"});
+    let score=positionScore(test,botSide);
+    if(test.isCheckmate())score+=100000;
+    if(m.captured)score+=({p:1,n:3,b:3.2,r:5,q:9}[m.captured]||0)*1.5;
+    if(m.san?.includes("+"))score+=0.3;
+    score+=(Math.random()-.5)*noise*2;
+    return {m,score};
+  }).sort((a,b)=>b.score-a.score);
+  const pool=rating<500?Math.min(6,scored.length):rating<1000?Math.min(4,scored.length):rating<1800?Math.min(2,scored.length):1;
+  return scored[Math.floor(Math.random()*pool)].m;
+}
+function positionScore(g,botSide){
+  const val={p:1,n:3.1,b:3.3,r:5,q:9,k:0};
+  let s=0;for(const row of g.board())for(const p of row)if(p)s+=(p.color===botSide?1:-1)*val[p.type];
+  const mobility=g.moves().length*0.015*(g.turn()===botSide?1:-1);
+  return s+mobility;
+}
+async function publishFlagResult(){
+  if(!roomRef||!user)return;
+  try{await update(roomRef,{result:$("status").textContent,flaggedAt:Date.now()})}catch(e){}
+}
+async function sendOnlineMove(){
+  if(!roomRef||!user)return;
+  const now=Date.now();
+  try{
+    await runTransaction(roomRef,current=>{
+      if(!current||!current.players||(current.players.white!==user.uid&&current.players.black!==user.uid))return;
+      const mover=game.turn()==="w"?"b":"w";
+      const c=current.clock||{w:Number($("timeControl").value)*1000,b:Number($("timeControl").value)*1000};
+      const elapsed=current.clock?.running===mover?Math.max(0,now-(current.clock?.lastAt||now)):0;
+      c[mover]=Math.max(0,c[mover]-elapsed);c.lastAt=now;c.running=game.isGameOver()?null:game.turn();
+      return {...current,fen:game.fen(),pgn:game.pgn(),clock:c,result:game.isGameOver()?$("status").textContent:null};
+    });
+  }catch(e){say("Could not sync move: "+e.message)}
+}
+function applyRoomData(data){
+  if(!data)return;
+  roomData=data;
+  try{game=new Chess(data.fen||undefined)}catch(e){say("Room position could not be loaded.");return}
+  if(data.clock){
+    clock={w:Number(data.clock.w),b:Number(data.clock.b)};
+    clockRunning=false;
+    if(clockInterval){clearInterval(clockInterval);clockInterval=null}
+    if(data.clock.running&&!game.isGameOver()){
+      clockRunning=true;
+      lastTick=Number(data.clock.lastAt)||Date.now();
+      clockInterval=setInterval(tick,200);
+    }
+  } else resetClock();
+  selected=null;legalTargets=[];render();
+  const myColor=data.players?.white===user?.uid?"White":data.players?.black===user?.uid?"Black":"Spectator";
+  $("roomInfo").textContent=`Room ${roomCode} · You are ${myColor}`;
+  if(data.result){stopClock();say(data.result)}
+}
+async function createOnlineRoom(){
+  if(!user){say("Connecting to Firebase…");return}
+  const code=Math.random().toString(36).slice(2,8).toUpperCase();
+  roomCode=code;roomRef=ref(db,"rooms/"+code);
+  const seconds=Number($("timeControl").value);
+  const initial={fen:new Chess().fen(),pgn:"",players:{white:user.uid,black:null},clock:{w:seconds*1000,b:seconds*1000,lastAt:Date.now(),running:null},createdAt:Date.now()};
+  try{
+    await set(roomRef,initial);listenRoom();
+    say("Room created. Share code "+code+" with your opponent.");
+  }catch(e){say("Could not create room: "+e.message)}
+}
+async function joinOnlineRoom(){
+  if(!user){say("Connecting to Firebase…");return}
+  const code=$("roomInput").value.trim().toUpperCase();
+  if(!/^[A-Z0-9]{6}$/.test(code)){say("Enter a 6-character room code.");return}
+  roomCode=code;roomRef=ref(db,"rooms/"+code);
+  try{
+    const result=await runTransaction(roomRef,current=>{
+      if(!current)return;
+      if(current.players?.white===user.uid||current.players?.black===user.uid)return current;
+      if(!current.players?.black)current.players.black=user.uid;
+      return current;
+    });
+    if(!result.committed||!result.snapshot.exists()){say("Room not found or already full.");return}
+    listenRoom();
+  }catch(e){say("Could not join room: "+e.message)}
+}
+function listenRoom(){
+  if(unsubscribe)unsubscribe();
+  unsubscribe=onValue(roomRef,snap=>{
+    if(!snap.exists()){say("Room no longer exists.");return}
+    applyRoomData(snap.val());
+  },err=>say("Room connection error: "+err.message));
+}
+async function leaveOnline(){
+  if(unsubscribe){unsubscribe();unsubscribe=null}
+  roomRef=null;roomCode="";roomData=null;
+  $("roomInfo").textContent="Not connected to a room.";
+  mode="none";newGame();say("Left room.");
+}
+function startBotGame(){
+  bot=$("botSelect").value;humanColor=$("botColor").value;
+  if(bot==="Blupzchess")humanColor="b";
+  $("botColor").value=humanColor;
+  showMode("bot");roomRef=null;roomData=null;
+  newGame();
+  say(bot==="Blupzchess"?"Blupzchess plays White and opens 1.e4, Bc4, Qf3. You play Black.":"Playing "+bot+".");
+  if(humanColor==="b")setTimeout(botMove,450);
+}
+function startLocalGame(){showMode("local");roomRef=null;roomData=null;bot=null;newGame();say("Local two-player game. White moves first.")}
+$("onlineMode").onclick=()=>showMode("online");
+$("botMode").onclick=()=>showMode("bot");
+$("localMode").onclick=()=>showMode("local");
+$("createRoom").onclick=createOnlineRoom;
+$("joinRoom").onclick=joinOnlineRoom;
+$("startBot").onclick=startBotGame;
+$("startLocal").onclick=startLocalGame;
+$("flipBoard").onclick=()=>{flipped=!flipped;render()};
+$("leaveRoom").onclick=leaveOnline;
+$("timeControl").onchange=()=>{if(game.history().length===0&&!roomRef)resetClock()};
+await signInAnonymously(auth).then(c=>{user=c.user;say("Connected to Firebase ✓")}).catch(e=>say("Firebase sign-in failed: "+e.message));
+showMode("online");resetClock();render();
+</script>
+</body>
+</html>
